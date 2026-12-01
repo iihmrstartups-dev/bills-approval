@@ -41,16 +41,27 @@ table.e{width:100%;border-collapse:collapse;font-size:13px}table.e td{padding:4p
 .vbody canvas,.vbody img{max-width:100%;background:#fff;box-shadow:0 2px 8px rgba(0,0,0,.3)}
 #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);max-width:92vw;padding:12px 18px;border-radius:10px;background:#111113;color:#fff;opacity:0;pointer-events:none;transition:opacity .2s;z-index:60}
 #toast.show{opacity:1}#toast.err{background:#A1262A}
+
+#topbar{position:fixed;top:0;left:0;right:0;height:4px;z-index:100;overflow:hidden;background:rgba(52,81,209,.18);opacity:0;transition:opacity .15s;pointer-events:none}
+#topbar.on{opacity:1}
+#topbar::before{content:'';position:absolute;top:0;bottom:0;left:-40%;width:40%;background:#3451D1;border-radius:2px;animation:tb 1.1s ease-in-out infinite}
+@keyframes tb{0%{left:-40%}100%{left:100%}}
+#working{position:fixed;top:12px;right:16px;z-index:100;display:flex;align-items:center;gap:8px;padding:7px 12px;border-radius:999px;background:#111113;color:#fff;font-size:13px;box-shadow:0 6px 18px rgba(17,17,19,.22);opacity:0;transform:translateY(-6px);transition:opacity .15s,transform .15s;pointer-events:none}
+#working.on{opacity:1;transform:none}
+.spin{display:inline-block;width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:sp .7s linear infinite;flex:none;vertical-align:-2px}
+@keyframes sp{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){#topbar::before{animation-duration:2.4s}.spin{animation-duration:1.6s}}
 </style>
 </head>
 <body>
-<div class="wrap" id="app" aria-live="polite"><p class="muted">Loading…</p></div>
+<div class="wrap" id="app" aria-live="polite"><p class="muted"><span class="spin" aria-hidden="true"></span> Loading…</p></div>
 <div class="viewer hidden" id="viewer" role="dialog" aria-modal="true" aria-label="Invoice">
   <div class="vbar"><span id="vtitle" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Invoice</span>
     <a id="vdl" style="color:#fff;font-size:14px;display:none" download>Download</a>
     <button type="button" data-act="closeViewer">Close</button></div>
   <div class="vbody" id="vbody"></div>
 </div>
+<div id="topbar" aria-hidden="true"></div><div id="working" aria-hidden="true"><span class="spin"></span>Working…</div>
 <div id="toast" role="status" aria-live="polite"></div>
 <script>
 // The Approval Apps Script web app. Data comes from its doPost JSON endpoint (Api.gs).
@@ -68,11 +79,25 @@ function money(n) { return '₹' + Math.round(Number(n) || 0).toLocaleString('en
 function toDate(s) { if (!s) return null; var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s); var d = m ? new Date(+m[1], +m[2] - 1, +m[3]) : new Date(s); return isNaN(d) ? null : d; }
 function day(s) { var d = toDate(s); return d ? d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : ''; }
 function time(s) { var d = toDate(s); return d ? d.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }) : ''; }
+
+var pending = 0;
+var SPIN = '<span class="spin" aria-hidden="true"></span>';
+function updateBar() {
+  var on = pending > 0 || !!document.querySelector('[data-busy]');
+  document.getElementById('topbar').classList.toggle('on', on);
+  document.getElementById('working').classList.toggle('on', on);
+  document.body.setAttribute('aria-busy', on ? 'true' : 'false');
+}
+function track(p) {
+  pending++; updateBar();
+  return p.then(function (v) { pending--; updateBar(); return v; }, function (e) { pending--; updateBar(); throw e; });
+}
+setInterval(updateBar, 300);
 function call(fn) {
   var args = Array.prototype.slice.call(arguments, 1);
   // No cookies are sent (credentials: 'omit'), so it works however many Google accounts the browser is signed into.
   // text/plain keeps this a "simple" request, so the browser makes no CORS preflight.
-  return fetch(API, {
+  return track(fetch(API, {
     method: 'POST', credentials: 'omit', redirect: 'follow',
     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
     body: JSON.stringify({ fn: fn, args: args })
@@ -84,7 +109,7 @@ function call(fn) {
   }).then(function (j) {
     if (!j || !j.ok) throw new Error((j && j.error) || 'Something went wrong. Please try again.');
     return j.result;
-  });
+  }));
 }
 var tt;
 function toast(m, err) { var t = document.getElementById('toast'); t.textContent = m; t.className = 'show' + (err ? ' err' : ''); clearTimeout(tt); tt = setTimeout(function () { t.className = ''; }, err ? 7000 : 3500); }
@@ -95,7 +120,7 @@ var STYLE = { Approved: ['#E6F4EC', '#1D6B3F'], Rejected: ['#FDECEC', '#A1262A']
 function render() {
   var app = document.getElementById('app');
   var head = '<div class="brand"><div class="logo"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/></svg></div>Bill approval</div>';
-  if (!D.loaded) { app.innerHTML = head + '<p class="muted">Loading…</p>'; return; }
+  if (!D.loaded) { app.innerHTML = head + '<p class="muted"><span class="spin" aria-hidden="true"></span> Loading…</p>'; return; }
   if (D.error) { app.innerHTML = head + '<div class="msg err">' + esc(D.error) + '</div>'; return; }
   var total = D.bills.reduce(function (s, b) { return s + b.amount; }, 0);
   var decided = D.bills.filter(function (b) { return !b.canDecide; }).length;
@@ -138,9 +163,9 @@ function openCard(b) {
       '<label for="c-' + esc(b.id) + '" style="font-weight:500;color:' + (q ? '#5B3CC4' : '#A1262A') + '">' + (q ? 'What needs clarifying?' : 'Why are you rejecting it?') + '</label>' +
       '<textarea id="c-' + esc(b.id) + '" rows="3" maxlength="500" data-c="' + esc(b.id) + '" style="border-color:' + (q ? '#5B3CC4' : '#A1262A') + '" placeholder="' + (q ? 'e.g. Share the trip-wise breakup' : 'e.g. Use the campus projector instead') + '">' + esc(D.comments[b.id] || '') + '</textarea>' +
       '<div class="grid"><button type="button" class="btn" data-act="cancel" data-id="' + esc(b.id) + '">Cancel</button>' +
-      '<button type="button" class="btn ' + (q ? 'qf' : 'rf') + '" data-act="send" data-d="' + mode + '" data-id="' + esc(b.id) + '"' + (busy ? ' disabled' : '') + '>' + (busy ? 'Saving…' : q ? 'Send query' : 'Reject bill') + '</button></div></div>';
+      '<button type="button" class="btn ' + (q ? 'qf' : 'rf') + '" data-act="send" data-d="' + mode + '" data-id="' + esc(b.id) + '"' + (busy ? ' disabled' : '') + '>' + (busy ? SPIN + 'Saving…' : q ? 'Send query' : 'Reject bill') + '</button></div></div>';
   } else {
-    h += '<button type="button" class="btn ok" data-act="send" data-d="Approve" data-id="' + esc(b.id) + '"' + (busy ? ' disabled' : '') + '>' + CHECK + (busy ? 'Saving…' : 'Approve') + '</button>' +
+    h += '<button type="button" class="btn ok" data-act="send" data-d="Approve" data-id="' + esc(b.id) + '"' + (busy ? ' disabled' : '') + '>' + (busy ? SPIN + 'Saving…' : CHECK + 'Approve') + '</button>' +
       '<div class="grid"><button type="button" class="btn q" data-act="mode" data-d="Query" data-id="' + esc(b.id) + '">Query</button>' +
       '<button type="button" class="btn r" data-act="mode" data-d="Reject" data-id="' + esc(b.id) + '">Reject</button></div>';
   }
@@ -188,7 +213,7 @@ function openViewer(id) {
   var b = D.bills.filter(function (x) { return x.id === id; })[0];
   var v = document.getElementById('viewer'), body = document.getElementById('vbody'), dl = document.getElementById('vdl');
   document.getElementById('vtitle').textContent = id + ' · ' + (b ? b.title : '');
-  body.innerHTML = '<p style="color:#fff">Loading…</p>'; dl.style.display = 'none';
+  body.innerHTML = '<p style="color:#fff"><span class="spin" aria-hidden="true"></span> Loading invoice…</p>'; dl.style.display = 'none';
   v.classList.remove('hidden');
   call('api_invoice', TOKEN, id).then(function (f) {
     var bytes = b64bytes(f.data);
