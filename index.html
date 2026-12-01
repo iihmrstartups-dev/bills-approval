@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Bill approval</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#F6F6F7;font-family:'Inter',system-ui,sans-serif;color:#111113;font-size:14px}
+button{font:inherit;cursor:pointer}button:disabled{opacity:.55;cursor:default}
+:focus-visible{outline:2px solid #3451D1;outline-offset:2px}
+.wrap{max-width:560px;margin:0 auto;padding:20px 16px 40px;display:flex;flex-direction:column;gap:16px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:600}
+.logo{width:28px;height:28px;border-radius:8px;background:#111113;display:flex;align-items:center;justify-content:center}
+h1{margin:0;font-size:24px;font-weight:600;line-height:1.25}
+.muted{color:#62646B}
+.bar{height:6px;border-radius:999px;background:#E6E6EA;overflow:hidden}.bar i{display:block;height:100%;background:#1D6B3F;border-radius:999px}
+.card{background:#fff;border:1px solid #EAEAED;border-radius:16px;padding:18px;display:flex;flex-direction:column;gap:14px}
+.card.done{flex-direction:row;align-items:center;gap:12px;padding:14px 16px}
+.k{font-size:12px;color:#62646B}.v{font-size:14px;margin-top:2px;line-height:1.45}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.btn{height:48px;border-radius:12px;font-size:15px;font-weight:500;display:flex;align-items:center;justify-content:center;gap:8px;border:1px solid #E3E3E7;background:#fff;color:#111113;width:100%}
+.btn.ok{background:#1D6B3F;border-color:#1D6B3F;color:#fff}
+.btn.q{color:#5B3CC4}.btn.r{color:#A1262A}
+.btn.qf{background:#5B3CC4;border-color:#5B3CC4;color:#fff}.btn.rf{background:#A1262A;border-color:#A1262A;color:#fff}
+.inv{display:flex;align-items:center;gap:12px;padding:12px;border:1px solid #EAEAED;border-radius:12px;background:#FAFAFB;width:100%;text-align:left;color:#111113;min-height:44px}
+textarea{width:100%;padding:12px;border:1px solid #E3E3E7;border-radius:12px;font:inherit;font-size:14px;line-height:1.5;resize:vertical;outline:0}
+textarea:focus{border-color:#111113}
+.badge{width:32px;height:32px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex:none}
+.msg{padding:14px 16px;border-radius:12px;font-size:14px;line-height:1.5}
+.msg.err{background:#FDECEC;color:#7A1C1F}.msg.info{background:#fff;border:1px solid #EAEAED}
+table.e{width:100%;border-collapse:collapse;font-size:13px}table.e td{padding:4px 0}table.e td:last-child{text-align:right;font-variant-numeric:tabular-nums}
+.viewer{position:fixed;inset:0;background:#2A2A2E;z-index:50;display:flex;flex-direction:column}
+.viewer.hidden{display:none}
+.vbar{display:flex;align-items:center;gap:12px;padding:10px 12px;background:#111113;color:#fff}
+.vbar button{height:44px;padding:0 14px;border:0;border-radius:10px;background:#2E2E33;color:#fff}
+.vbody{flex:1;overflow:auto;padding:12px;display:flex;flex-direction:column;align-items:center;gap:12px}
+.vbody canvas,.vbody img{max-width:100%;background:#fff;box-shadow:0 2px 8px rgba(0,0,0,.3)}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);max-width:92vw;padding:12px 18px;border-radius:10px;background:#111113;color:#fff;opacity:0;pointer-events:none;transition:opacity .2s;z-index:60}
+#toast.show{opacity:1}#toast.err{background:#A1262A}
+</style>
+</head>
+<body>
+<div class="wrap" id="app" aria-live="polite"><p class="muted">Loading…</p></div>
+<div class="viewer hidden" id="viewer" role="dialog" aria-modal="true" aria-label="Invoice">
+  <div class="vbar"><span id="vtitle" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Invoice</span>
+    <a id="vdl" style="color:#fff;font-size:14px;display:none" download>Download</a>
+    <button type="button" data-act="closeViewer">Close</button></div>
+  <div class="vbody" id="vbody"></div>
+</div>
+<div id="toast" role="status" aria-live="polite"></div>
+<script>
+// The Approval Apps Script web app. Data comes from its doPost JSON endpoint (Api.gs).
+var API = 'https://script.google.com/macros/s/AKfycbwUzvnQb9zcSatirTAAdJ_wZ85erDHX8Ywh6Ff-Z4yLQp59vzScdt6navkY-pyRw4r5fg/exec';
+var TOKEN = (function () {
+  var t = new URLSearchParams(location.search).get('t') || '';
+  return /^[A-Za-z0-9]{32}$/.test(t) ? t : '';
+})();
+var PDFJS = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+var PDFJS_WORKER = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+var D = { bills: [], open: {}, busy: {}, comments: {}, loaded: false, error: '' };
+
+function esc(v) { return String(v === undefined || v === null ? '' : v).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+function money(n) { return '₹' + Math.round(Number(n) || 0).toLocaleString('en-IN'); }
+function toDate(s) { if (!s) return null; var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s); var d = m ? new Date(+m[1], +m[2] - 1, +m[3]) : new Date(s); return isNaN(d) ? null : d; }
+function day(s) { var d = toDate(s); return d ? d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : ''; }
+function time(s) { var d = toDate(s); return d ? d.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }) : ''; }
+function call(fn) {
+  var args = Array.prototype.slice.call(arguments, 1);
+  // No cookies are sent (credentials: 'omit'), so it works however many Google accounts the browser is signed into.
+  // text/plain keeps this a "simple" request, so the browser makes no CORS preflight.
+  return fetch(API, {
+    method: 'POST', credentials: 'omit', redirect: 'follow',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify({ fn: fn, args: args })
+  }).then(function (r) {
+    if (!r.ok) throw new Error('Could not reach the server (' + r.status + '). Please try again.');
+    return r.json();
+  }, function () {
+    throw new Error('Could not reach the server. Check your internet connection and try again.');
+  }).then(function (j) {
+    if (!j || !j.ok) throw new Error((j && j.error) || 'Something went wrong. Please try again.');
+    return j.result;
+  });
+}
+var tt;
+function toast(m, err) { var t = document.getElementById('toast'); t.textContent = m; t.className = 'show' + (err ? ' err' : ''); clearTimeout(tt); tt = setTimeout(function () { t.className = ''; }, err ? 7000 : 3500); }
+var CHECK = '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg>';
+var DOC = '<span aria-hidden="true" style="width:40px;height:50px;border-radius:6px;background:#fff;border:1px solid #E3E3E7;padding:7px 6px;display:flex;flex-direction:column;gap:4px;flex:none"><span style="height:4px;width:60%;background:#D6D6DB;border-radius:2px"></span><span style="height:3px;background:#E6E6EA;border-radius:2px"></span><span style="height:3px;background:#E6E6EA;border-radius:2px"></span><span style="height:3px;width:70%;background:#E6E6EA;border-radius:2px"></span></span>';
+var STYLE = { Approved: ['#E6F4EC', '#1D6B3F'], Rejected: ['#FDECEC', '#A1262A'], Queried: ['#F1ECFD', '#5B3CC4'], 'Sent to accounts': ['#E6F4EC', '#1D6B3F'] };
+
+function render() {
+  var app = document.getElementById('app');
+  var head = '<div class="brand"><div class="logo"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/></svg></div>Bill approval</div>';
+  if (!D.loaded) { app.innerHTML = head + '<p class="muted">Loading…</p>'; return; }
+  if (D.error) { app.innerHTML = head + '<div class="msg err">' + esc(D.error) + '</div>'; return; }
+  var total = D.bills.reduce(function (s, b) { return s + b.amount; }, 0);
+  var decided = D.bills.filter(function (b) { return !b.canDecide; }).length;
+  var h = head + '<div><h1>' + D.bills.length + ' bill' + (D.bills.length === 1 ? '' : 's') + ' for your approval</h1>' +
+    '<p class="muted" style="margin:6px 0 0">Sent ' + day(D.sentAt) + ' · link works until ' + day(D.expiresAt) + '</p>' +
+    '<div style="display:flex;align-items:baseline;justify-content:space-between;margin-top:16px"><span style="font-size:28px;font-weight:600">' + money(total) + '</span>' +
+    '<span class="muted" style="font-size:13px">' + decided + ' of ' + D.bills.length + ' decided</span></div>' +
+    '<div class="bar" style="margin-top:10px"><i style="width:' + (D.bills.length ? Math.round(decided / D.bills.length * 100) : 0) + '%"></i></div></div>';
+  if (decided === D.bills.length && D.bills.length) h += '<div class="msg info"><b>All done.</b> Your decisions are saved and the team has been emailed. You can close this page.</div>';
+  D.bills.forEach(function (b) { h += b.canDecide ? openCard(b) : doneCard(b); });
+  h += '<p class="muted" style="font-size:13px;text-align:center;line-height:1.55;margin:4px 4px 0">Each decision is saved straight away and the team gets an email. This link works only for the bills above.</p>';
+  app.innerHTML = h;
+}
+function doneCard(b) {
+  var st = b.superseded ? ['#F1F1F3', '#4B4D55'] : (STYLE[b.status] || ['#F1F1F3', '#4B4D55']);
+  var label = b.superseded ? 'A newer email was sent for this bill' :
+    b.status === 'Sent to accounts' ? 'Approved and sent to accounts' : b.status + (b.decidedAt ? ' · ' + day(b.decidedAt) + ', ' + time(b.decidedAt) : '');
+  return '<article class="card done"><span class="badge" style="background:' + st[0] + ';color:' + st[1] + '">' + (b.status === 'Approved' || b.status === 'Sent to accounts' ? CHECK : '•') + '</span>' +
+    '<div style="flex:1;min-width:0"><div style="font-weight:500">' + esc(b.title) + '</div><div style="font-size:13px;color:' + st[1] + ';margin-top:2px">' + esc(label) + '</div>' +
+    (b.comment ? '<div class="muted" style="font-size:13px;margin-top:2px">“' + esc(b.comment) + '”</div>' : '') + '</div>' +
+    '<span style="font-weight:500;white-space:nowrap">' + money(b.amount) + '</span></article>';
+}
+function openCard(b) {
+  var mode = D.open[b.id] || '';
+  var busy = D.busy[b.id];
+  var h = '<article class="card" aria-labelledby="t-' + esc(b.id) + '"><div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px">' +
+    '<div><div class="k">' + esc(b.id) + (b.type === 'Honorarium' ? ' · Honorarium claim' : '') + '</div><h2 id="t-' + esc(b.id) + '" style="margin:4px 0 0;font-size:17px;font-weight:600;line-height:1.3">' + esc(b.title) + '</h2></div>' +
+    '<span style="font-size:20px;font-weight:600;white-space:nowrap">' + money(b.amount) + '</span></div>' +
+    '<div class="grid"><div><div class="k">' + (b.type === 'Honorarium' ? 'Speaker' : 'Vendor') + '</div><div class="v">' + esc(b.vendor) + '</div></div>' +
+    '<div><div class="k">' + (b.type === 'Honorarium' ? 'Session' : 'Bill date') + '</div><div class="v">' + day(b.billDate) + (b.claim && b.claim.sessionTime ? ' · ' + esc(b.claim.sessionTime) : '') + '</div></div></div>';
+  if (b.claim) {
+    h += '<div><div class="k">Breakdown</div><table class="e"><tr><td>Travel</td><td>' + money(b.claim.travel) + '</td></tr><tr><td>Local conveyance</td><td>' + money(b.claim.local) + '</td></tr><tr><td>Honorarium</td><td>' + money(b.claim.honorarium) + '</td></tr></table></div>';
+  }
+  if (b.description) h += '<div><div class="k">Description</div><div class="v">' + esc(b.description) + '</div></div>';
+  if (b.status === 'Queried' && b.comment) h += '<div class="msg" style="background:#F1ECFD;color:#3E2A87;padding:10px 12px">Your earlier query: “' + esc(b.comment) + '”</div>';
+  if (b.hasInvoice) h += '<button type="button" class="inv" data-act="view" data-id="' + esc(b.id) + '">' + DOC + '<span style="flex:1;min-width:0"><span style="display:block;font-weight:500">View ' + (b.type === 'Honorarium' ? 'claim form' : 'invoice') + '</span><span class="muted" style="display:block;font-size:12px;margin-top:2px">Opens here, no sign-in needed</span></span><span aria-hidden="true" class="muted">›</span></button>';
+  if (mode) {
+    var q = mode === 'Query';
+    h += '<div style="border-top:1px solid #F0F0F2;padding-top:14px;display:flex;flex-direction:column;gap:10px">' +
+      '<label for="c-' + esc(b.id) + '" style="font-weight:500;color:' + (q ? '#5B3CC4' : '#A1262A') + '">' + (q ? 'What needs clarifying?' : 'Why are you rejecting it?') + '</label>' +
+      '<textarea id="c-' + esc(b.id) + '" rows="3" maxlength="500" data-c="' + esc(b.id) + '" style="border-color:' + (q ? '#5B3CC4' : '#A1262A') + '" placeholder="' + (q ? 'e.g. Share the trip-wise breakup' : 'e.g. Use the campus projector instead') + '">' + esc(D.comments[b.id] || '') + '</textarea>' +
+      '<div class="grid"><button type="button" class="btn" data-act="cancel" data-id="' + esc(b.id) + '">Cancel</button>' +
+      '<button type="button" class="btn ' + (q ? 'qf' : 'rf') + '" data-act="send" data-d="' + mode + '" data-id="' + esc(b.id) + '"' + (busy ? ' disabled' : '') + '>' + (busy ? 'Saving…' : q ? 'Send query' : 'Reject bill') + '</button></div></div>';
+  } else {
+    h += '<button type="button" class="btn ok" data-act="send" data-d="Approve" data-id="' + esc(b.id) + '"' + (busy ? ' disabled' : '') + '>' + CHECK + (busy ? 'Saving…' : 'Approve') + '</button>' +
+      '<div class="grid"><button type="button" class="btn q" data-act="mode" data-d="Query" data-id="' + esc(b.id) + '">Query</button>' +
+      '<button type="button" class="btn r" data-act="mode" data-d="Reject" data-id="' + esc(b.id) + '">Reject</button></div>';
+  }
+  return h + '</article>';
+}
+function put(v) { for (var i = 0; i < D.bills.length; i++) if (D.bills[i].id === v.id) D.bills[i] = v; }
+
+var ACT = {
+  mode: function (el) { D.open[el.dataset.id] = el.dataset.d; render(); var t = document.getElementById('c-' + el.dataset.id); if (t) t.focus(); },
+  cancel: function (el) { delete D.open[el.dataset.id]; render(); },
+  send: function (el) {
+    var id = el.dataset.id, d = el.dataset.d, c = (D.comments[id] || '').trim();
+    if (d !== 'Approve' && !c) return toast('Please add a comment first.', true);
+    D.busy[id] = true; render();
+    call('api_decide', TOKEN, id, d, c).then(function (v) {
+      delete D.busy[id]; delete D.open[id]; put(v); render();
+      toast(id + (d === 'Approve' ? ' approved' : d === 'Reject' ? ' rejected' : ' query sent'));
+    }).catch(function (e) { delete D.busy[id]; render(); toast(e.message || String(e), true); refresh(); });
+  },
+  view: function (el) { openViewer(el.dataset.id); },
+  closeViewer: function () { closeViewer(); }
+};
+document.addEventListener('click', function (e) {
+  var el = e.target.closest('[data-act]');
+  if (!el || el.disabled) return;
+  if (ACT[el.dataset.act]) { e.preventDefault(); ACT[el.dataset.act](el); }
+});
+document.addEventListener('input', function (e) { if (e.target.dataset.c) D.comments[e.target.dataset.c] = e.target.value; });
+document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeViewer(); });
+
+// ---------------------------------------------------------------- invoice viewer
+var lastUrl = '';
+function loadScript(src) {
+  return new Promise(function (res, rej) {
+    if (window.pdfjsLib) return res();
+    var timer = setTimeout(function () { rej(new Error('Viewer timed out')); }, 20000);
+    var s = document.createElement('script'); s.src = src;
+    s.onload = function () { clearTimeout(timer); res(); };
+    s.onerror = function () { clearTimeout(timer); rej(new Error('Viewer failed to load')); };
+    document.head.appendChild(s);
+  });
+}
+function b64bytes(b) { var bin = atob(b), u = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; }
+function openViewer(id) {
+  var b = D.bills.filter(function (x) { return x.id === id; })[0];
+  var v = document.getElementById('viewer'), body = document.getElementById('vbody'), dl = document.getElementById('vdl');
+  document.getElementById('vtitle').textContent = id + ' · ' + (b ? b.title : '');
+  body.innerHTML = '<p style="color:#fff">Loading…</p>'; dl.style.display = 'none';
+  v.classList.remove('hidden');
+  call('api_invoice', TOKEN, id).then(function (f) {
+    var bytes = b64bytes(f.data);
+    if (lastUrl) URL.revokeObjectURL(lastUrl);
+    lastUrl = URL.createObjectURL(new Blob([bytes], { type: f.mime }));
+    dl.href = lastUrl; dl.setAttribute('download', f.name || id); dl.style.display = '';
+    if (/^image\//.test(f.mime)) { body.innerHTML = '<img alt="Invoice for ' + esc(id) + '" src="' + lastUrl + '">'; return; }
+    return loadScript(PDFJS).then(function () {
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER;
+      return window.pdfjsLib.getDocument({ data: bytes }).promise;
+    }).then(function (pdf) {
+      body.innerHTML = '';
+      var width = Math.min(body.clientWidth - 24, 900), chain = Promise.resolve();
+      for (var p = 1; p <= pdf.numPages; p++) {
+        (function (n) {
+          chain = chain.then(function () { return pdf.getPage(n); }).then(function (page) {
+            var base = page.getViewport({ scale: 1 }), ratio = window.devicePixelRatio || 1;
+            var vp = page.getViewport({ scale: (width / base.width) * ratio });
+            var c = document.createElement('canvas'); c.width = vp.width; c.height = vp.height;
+            c.style.width = (vp.width / ratio) + 'px'; c.setAttribute('role', 'img'); c.setAttribute('aria-label', 'Page ' + n);
+            body.appendChild(c);
+            return page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+          });
+        })(p);
+      }
+      return chain;
+    }).catch(function () {
+      body.innerHTML = '<p style="color:#fff;text-align:center;max-width:360px;line-height:1.5">This invoice could not be shown here. Use <b>Download</b> at the top to open it.</p>';
+    });
+  }).catch(function (e) { body.innerHTML = '<p style="color:#fff">' + esc(e.message || e) + '</p>'; });
+}
+function closeViewer() { document.getElementById('viewer').classList.add('hidden'); document.getElementById('vbody').innerHTML = ''; }
+
+function refresh() {
+  return call('api_load', TOKEN).then(function (r) {
+    D.loaded = true;
+    if (!r.ok) { D.error = r.error; render(); return; }
+    D.bills = r.bills; D.sentAt = r.sentAt; D.expiresAt = r.expiresAt; render();
+  }).catch(function (e) { D.loaded = true; D.error = e.message || String(e); render(); });
+}
+if (!TOKEN) { D.loaded = true; D.error = 'This link is not valid. Please use the link from the email.'; render(); } else refresh();
+</script>
+</body>
+</html>
